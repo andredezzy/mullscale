@@ -1,0 +1,42 @@
+# The "connected" policy of Mullvad 2026.5, from talpid-core/src/firewall/linux.rs.
+# 100.64.0.3 is the in-tunnel resolver with ad and tracker blocking on.
+table inet mullvad {
+  chain prerouting {
+    type filter hook prerouting priority -199; policy accept;
+    iifname != "wg0-mullvad" ct mark 0x00000f41 meta mark set 0x6d6f6c65
+  }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oifname "lo" accept
+    ct mark 0x00000f41 accept
+    oifname "wg0-mullvad" udp dport 53 ip daddr 100.64.0.3 accept
+    udp dport 53 reject
+    tcp dport 53 reject with tcp reset
+    oifname "wg0-mullvad" accept
+    reject
+  }
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct mark 0x00000f41 accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+    iifname "wg0-mullvad" accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct mark 0x00000f41 accept
+    udp dport 53 reject
+    oifname "wg0-mullvad" accept
+    iifname "wg0-mullvad" ct state established accept
+    reject
+  }
+  chain mangle {
+    type route hook output priority mangle; policy accept;
+    oifname "wg0-mullvad" udp dport 53 ip daddr 100.64.0.3 accept
+  }
+  chain nat {
+    type nat hook postrouting priority srcnat; policy accept;
+    oifname "wg0-mullvad" ct mark 0x00000f41 drop
+    oifname != "lo" ct mark 0x00000f41 masquerade
+  }
+}

@@ -1,0 +1,17 @@
+# Tailscale 1.106's connmark save/restore and its filter on incoming packets, from util/linuxfw/nftables_runner.go.
+table inet tailscale {
+  chain prerouting {
+    type filter hook prerouting priority mangle; policy accept;
+    ct state established,related ct mark & 0x00ff0000 != 0 meta mark set ct mark & 0x00ff0000
+  }
+  chain output {
+    type filter hook output priority mangle; policy accept;
+    ct state new meta mark & 0x00ff0000 != 0 ct mark set meta mark & 0x00ff0000
+  }
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "tailscale0" accept
+    ip saddr 100.115.92.0/23 return
+    ip saddr 100.64.0.0/10 drop
+  }
+}

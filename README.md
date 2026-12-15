@@ -1,6 +1,6 @@
 # mullscale
 
-**Run the Mullvad VPN app and Tailscale at the same time on macOS.**
+**Run the Mullvad VPN app and Tailscale at the same time on macOS and Linux.**
 Your internet traffic goes through Mullvad and your tailnet keeps working. That holds through
 connects, disconnects, relay switches, sleep/wake, and reboots, with nothing to babysit.
 
@@ -8,7 +8,7 @@ connects, disconnects, relay switches, sleep/wake, and reboots, with nothing to 
 curl -fsSL https://raw.githubusercontent.com/wiztek-llc/mullscale/main/install.sh | bash
 ```
 
-It asks for your password once (to install a firewall exception), then prints a health check:
+It asks for your password once (to install a firewall exception), then prints a health check. On macOS:
 
 ```
 Apps
@@ -37,12 +37,14 @@ All good.
 | Command | What it does |
 |---|---|
 | `mullscale` | Health check with live end-to-end tests |
-| `mullscale fix` | Repair now: reload the firewall exception and relaunch Tailscale |
+| `mullscale fix` | Reload the firewall and routing rules on Linux. On macOS, reload the firewall exception and relaunch Tailscale. |
 | `mullscale install` | Install, update, or repair (idempotent) |
 | `mullscale uninstall` | Remove everything |
-| `mullscale logs` | Follow both service logs |
+| `mullscale logs` | Follow both service logs (macOS) |
 
 ## Requirements
+
+For Linux, see [Linux](#linux).
 
 - macOS 13 or newer (tested on macOS 26/27, Apple Silicon)
 - The [Mullvad VPN app](https://mullvad.net/download), **2026.x or newer recommended**
@@ -87,6 +89,46 @@ See [SECURITY.md](SECURITY.md) for details.
 | Mullvad relay switch | 11.5 s (it heals itself) |
 | Tailscale started before Mullvad (boot race) | ~20 s after Mullvad connects (the watcher relaunches Tailscale) |
 
+## Linux
+
+Works with systemd and OpenRC. You need the Mullvad app, Tailscale, bash, `nft` (nftables) and `ip` (iproute2).
+The install command and the CLI are the same as on macOS.
+
+Without mullscale, Mullvad's routing rule sends tailnet packets into its tunnel and its kill switch blocks Tailscale.
+mullscale adds one nftables table and one routing rule that let tailnet traffic past, and only through `tailscale0`.
+[SECURITY.md](SECURITY.md#linux) describes them.
+
+The rules stay in place while Mullvad and Tailscale connect, disconnect and restart, so there is no background
+process: the `mullscale` service (`/etc/systemd/system/mullscale.service` or `/etc/init.d/mullscale`) loads them once
+at boot. If something else clears them (`nft flush ruleset`), run `mullscale fix`.
+A full flush also clears Mullvad's and Tailscale's own firewall rules, which mullscale can't restore: reconnect
+Mullvad and restart Tailscale before running it.
+
+As on macOS, the installer turns off Mullvad's DNS content blockers. Their servers are at `100.64.0.x`, and Tailscale
+drops their answers, so no website would load by name while Mullvad is connected. It prints the command that turns
+them back on if you uninstall. It leaves your other Mullvad settings alone.
+
+Limits:
+- MagicDNS names resolve while Mullvad is connected only with systemd-resolved. Without it, as on most OpenRC
+  systems, both apps want `/etc/resolv.conf`; use tailnet IPs.
+- Subnet routes and exit nodes don't work while Mullvad is connected; that traffic stays in Mullvad. The same goes
+  for containers that reach the tailnet through this machine.
+- DNS queries sent directly to a tailnet device at `100.64.0.0`-`100.64.0.63` don't reach it while Mullvad is
+  connected: Mullvad's DNS content blockers use those addresses.
+- Tailscale's interface must have its default name, `tailscale0`.
+
+### Gentoo
+
+Mullvad is in the [GURU](https://wiki.gentoo.org/wiki/Project:GURU) overlay:
+
+```bash
+emerge --ask net-vpn/mullvadvpn-app net-vpn/tailscale net-firewall/nftables sys-apps/iproute2
+rc-update add mullvad-daemon default && rc-update add tailscale default   # OpenRC
+```
+
+Then run the install command above. With your own kernel config, also enable `CONFIG_NFT_FIB_INET`,
+`CONFIG_NFT_CT`, `CONFIG_NFT_MASQ`, `CONFIG_IP_MULTIPLE_TABLES` and, with IPv6, `CONFIG_IPV6_MULTIPLE_TABLES`.
+
 ## Don'ts
 
 - Don't turn on Mullvad's DNS content blockers. Filter DNS through Tailscale (e.g. NextDNS) instead.
@@ -117,11 +159,12 @@ with no conflicts at all.
 ```bash
 bash test/run.sh                       # unit tests (no root, no network)
 MULLSCALE_TEST_PF=1 bash test/run.sh   # also load the anchor into real pf (needs sudo)
-shellcheck -s bash bin/mullscale libexec/* lib/common.sh install.sh test/run.sh
+bash test/linux.sh                     # Linux firewall and routing tests (no root)
+shellcheck -x -s bash bin/mullscale libexec/* lib/*.sh linux/mullscale.initd install.sh test/*.sh
 ./bin/mullscale install                # install from your checkout
 ```
 
-Bug reports are welcome. Please include `mullscale` output, `mullscale logs`, and your macOS, Mullvad
+Bug reports are welcome. Please include `mullscale` output, `mullscale logs` (macOS), and your OS, Mullvad
 and Tailscale versions, with tailnet names and IPs redacted.
 
 ## Credits

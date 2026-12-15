@@ -1,0 +1,8 @@
+100.64.0.10    laptop    user@    linux    -
+100.64.0.40    phone     user@    android  offline, last seen 3d ago
+100.64.0.50    tablet    user@    iOS      idle; offline, last seen 3d ago, tx 500 rx 0
+100.64.0.60    router    user@    linux    active; relay "nyc"; offline, tx 500 rx 0
+100.64.0.20    offline-site-nas  user@    linux    active; direct 192.0.2.20:41641, tx 100 rx 100
+
+# Health check:
+#     - example warning

@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+
+# shellcheck disable=SC2034
+description="Let Tailscale work alongside Mullvad VPN (mullscale)"
+
+depend() {
+	need localmount
+	after nftables
+	before mullvad-daemon tailscale
+}
+
+start() {
+	ebegin "Loading the Tailscale exception for Mullvad"
+	/bin/bash "__SHARE__/libexec/linux-root" up
+	eend $?
+}
+
+stop() {
+	ebegin "Removing the Tailscale exception for Mullvad"
+	/bin/bash "__SHARE__/libexec/linux-root" down
+	eend $?
+}

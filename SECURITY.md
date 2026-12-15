@@ -25,6 +25,22 @@ Tailscale's WireGuard.
 - Tailscale's own transport outside Mullvad. Control, DERP and peer UDP all ride inside the Mullvad
   tunnel, the same as any other app.
 
+## Linux
+
+The exception is a separate nftables table, `inet mullscale`, plus one routing rule:
+
+- Packets from this machine to `100.64.0.0/10` and `fd7a:115c:a1e0::/48`, and packets arriving on `tailscale0` for
+  this machine, get Mullvad's split-tunnel marks. Marked packets to those ranges are dropped unless they leave
+  through `tailscale0`, so they can't reach Wi-Fi or Ethernet, even when Tailscale is down.
+- DNS to `100.64.0.0/26`, where Mullvad's content-blocking resolvers are, is not marked when its route goes into
+  Mullvad's tunnel, and stays there. While Mullvad is disconnected it is treated like any other tailnet traffic, so it
+  leaves through `tailscale0` or not at all.
+- Packets that tailnet devices route through this machine are not marked. They stay subject to Mullvad's rules.
+- Packets carrying Tailscale's own mark look up Mullvad's routing table first, so Tailscale's transport goes
+  through the tunnel. Setting that mark needs root.
+
+No process keeps running. Everything below about the root daemon and the grace period is macOS only.
+
 ## Trade-offs to know about
 
 - **Exit nodes / subnet routes:** if you enable a Tailscale exit node, internet traffic leaves via

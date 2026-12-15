@@ -1,11 +1,11 @@
 #!/bin/bash
-# mullscale: run the Mullvad VPN app and Tailscale together on macOS.
+# mullscale: run the Mullvad VPN app and Tailscale together on macOS and Linux.
 #
 #   mullscale [status]   health check of everything
-#   mullscale fix        repair now: reload the firewall exception + relaunch Tailscale
+#   mullscale fix        reload rules and, on macOS, relaunch Tailscale
 #   mullscale install    install or repair the background services (one admin prompt)
 #   mullscale uninstall  remove everything
-#   mullscale logs       follow the service logs
+#   mullscale logs       follow the service logs (macOS)
 #   mullscale version
 set -u
 SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
@@ -39,6 +39,24 @@ preflight() {
   [ -n "$(ts_cli)" ] || die "Tailscale not found. Install it from https://tailscale.com/download/mac"
 }
 
+# $1: first line of `mullvad status`
+check_mullvad() {
+  case "$1" in
+    Connected*) ok "Mullvad: connected" ;;
+    Disconnected*) warn "Mullvad: disconnected" ;;
+    "") bad "Mullvad: daemon not responding" ;;
+    *) bad "Mullvad: $1" ;;
+  esac
+}
+
+blockers_on() { to 5 "$(mullvad_cli)" dns get 2>/dev/null | grep -qE 'Block .*: true'; }
+
+check_blockers() {
+  if blockers_on; then
+    bad "Mullvad DNS content blockers are on; their 100.64.0.x servers collide with Tailscale (run: mullscale install)"
+  else ok "Mullvad DNS content blockers off"; fi
+}
+
 cmd_status() {
   local TS MV tsj msig bs ts_ip dom peer peer_dns
   TS="$(ts_cli)"; MV="$(mullvad_cli)"
@@ -48,12 +66,7 @@ cmd_status() {
   msig="$(to 5 "$MV" status 2>/dev/null | head -1)"
 
   echo "${B}Apps${N}"
-  case "$msig" in
-    Connected*) ok "Mullvad: connected" ;;
-    Disconnected*) warn "Mullvad: disconnected" ;;
-    "") bad "Mullvad: daemon not responding" ;;
-    *) bad "Mullvad: $msig" ;;
-  esac
+  check_mullvad "$msig"
   if [ "$bs" = Running ]; then ok "Tailscale: running (${ts_ip:-?})"; else bad "Tailscale: $bs"; fi
   local appv cliv
   appv="$(to 5 "$TS" version 2>/dev/null | head -1)"; cliv="$(to 5 tailscale version 2>/dev/null | head -1)"
@@ -62,9 +75,7 @@ cmd_status() {
   else ok "tailscale CLI matches the app ($appv)"; fi
 
   echo "${B}Settings${N}"
-  if to 5 "$MV" dns get 2>/dev/null | grep -qE 'Block .*: true'; then
-    bad "Mullvad DNS content blockers are on; their 100.64.0.x servers collide with Tailscale (run: mullscale install)"
-  else ok "Mullvad DNS content blockers off"; fi
+  check_blockers
 
   local la nc; la="$(sysctl -n vm.loadavg | awk '{print int($2)}')"; nc="$(sysctl -n hw.ncpu)"
   if [ "$la" -gt $((nc * 3)) ]; then warn "Mac is overloaded (load $la on $nc cores); the watcher pauses auto-repair until it calms down"; fi
@@ -92,6 +103,11 @@ cmd_status() {
     if [ -n "$r" ]; then ok "MagicDNS $peer_dns → $r"; else bad "MagicDNS $peer_dns does not resolve"; fi
   fi
   if dscacheutil -q host -a name mullvad.net 2>/dev/null | grep -q ip_address; then ok "public DNS works"; else bad "public DNS broken"; fi
+  finish_status "$msig"
+}
+
+finish_status() {
+  local msig=$1 verdict="${2:-All good.}"
   local me; me="$(curl -s -m 8 https://am.i.mullvad.net/connected 2>/dev/null)"
   case "$me" in
     *"are connected"*) local srv="${me#*server }"; ok "internet goes through Mullvad (${srv%%)*})" ;;
@@ -100,7 +116,7 @@ cmd_status() {
     *) bad "internet unreachable" ;;
   esac
   echo
-  if [ $FAILS -eq 0 ]; then echo "${G}${B}All good.${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
+  if [ $FAILS -eq 0 ]; then echo "${G}${B}$verdict${N}"; else echo "${R}${B}$FAILS problem(s).${N} Try: ${B}mullscale fix${N}"; fi
   return $FAILS
 }
 
@@ -109,7 +125,7 @@ cmd_install() {
   local MV TS dom
   MV="$(mullvad_cli)"; TS="$(ts_cli)"
   echo "${B}Installing mullscale $MULLSCALE_VERSION${N}"
-  if to 5 "$MV" dns get 2>/dev/null | grep -qE 'Block .*: true'; then
+  if blockers_on; then
     "$MV" dns set default >/dev/null && echo "✓ Mullvad DNS content blockers turned off (they collide with Tailscale's 100.64.0.0/10)"
   fi
   dom="$(to 8 "$TS" status --json 2>/dev/null | json_get MagicDNSSuffix)"
@@ -129,6 +145,9 @@ cmd_fix() {
   /bin/bash "$SRC/libexec/watch" --relaunch
   sleep 3; cmd_status
 }
+
+# shellcheck source=../lib/linux.sh
+if [ "$(uname -s)" = Linux ]; then . "$SRC/lib/linux.sh"; fi
 
 case "${1:-status}" in
   status|doctor) cmd_status ;;

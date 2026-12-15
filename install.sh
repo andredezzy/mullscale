@@ -5,7 +5,7 @@
 set -euo pipefail
 REPO="wiztek-llc/mullscale"
 REF="${MULLSCALE_REF:-main}"
-[ "$(uname -s)" = Darwin ] || { echo "mullscale is for macOS only." >&2; exit 1; }
+case "$(uname -s)" in Darwin|Linux) ;; *) echo "mullscale is for macOS and Linux only." >&2; exit 1 ;; esac
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 echo "Downloading mullscale ($REF)..."
 curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$REF" | tar -xz -C "$tmp" --strip-components 1

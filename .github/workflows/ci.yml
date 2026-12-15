@@ -12,7 +12,7 @@ jobs:
       - name: shellcheck
         run: |
           brew install shellcheck >/dev/null
-          shellcheck -s bash bin/mullscale libexec/* lib/common.sh install.sh test/run.sh
+          shellcheck -x -s bash bin/mullscale libexec/* lib/*.sh linux/mullscale.initd install.sh test/*.sh
       - name: plist lint
         run: plutil -lint launchd/*.plist
       - name: unit tests + real pf anchor load
@@ -21,3 +21,21 @@ jobs:
         run: |
           bash bin/mullscale version
           bash bin/mullscale help
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: firewall and routing tests
+        run: sudo bash test/linux.sh
+      - name: install with systemd
+        run: sudo CI=true bash test/linux-install.sh
+      - name: firewall, routing and install tests with OpenRC
+        run: |
+          docker run --rm --privileged -e CI=true -v "$PWD:/src:ro" -w /src gentoo/stage3:amd64-openrc bash -euc '
+            emerge-webrsync --quiet
+            getuto >/dev/null
+            emerge --quiet --getbinpkg --oneshot net-firewall/nftables sys-apps/iproute2
+            mkdir -p /run/openrc && touch /run/openrc/softlevel
+            bash test/linux.sh
+            bash test/linux-install.sh'

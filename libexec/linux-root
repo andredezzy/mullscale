@@ -1,0 +1,108 @@
+#!/bin/bash
+# Root half of mullscale on Linux: install or remove it, and load or unload the firewall
+# and routing exception (the service runs up and down).
+#   usage: linux-root install|uninstall|up|down
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$SRC/lib/common.sh"
+
+[ "$(id -u)" = 0 ] || { echo "linux-root must run as root (use: mullscale install)" >&2; exit 1; }
+UNIT=/etc/systemd/system/mullscale.service
+INITD=/etc/init.d/mullscale
+
+# Mullvad's own split-tunnel marks (talpid-core): its firewall accepts this exact
+# conntrack mark, and its routing rule skips packets carrying this packet mark.
+CT_MARK=0x00000f41
+FWMARK=0x6d6f6c65
+
+remove_transport_rules() {
+  local family
+  for family in -4 -6; do
+    while transport_rule "$family" del 2>/dev/null; do :; done
+  done
+}
+
+# Replaces a loaded table in one transaction, so tailnet traffic is never unguarded.
+# "mangle + 5" must stay after Tailscale's connmark save/restore (mangle), which
+# overwrites bits of the conntrack mark, and before Mullvad's filter chains (filter).
+load_firewall() {
+  nft -f - <<RULES
+table inet mullscale
+delete table inet mullscale
+table inet mullscale {
+  chain output {
+    type route hook output priority mangle + 5; policy accept;
+    oifname "wg0-mullvad" ip daddr 100.64.0.0/26 meta l4proto { tcp, udp } th dport 53 accept comment "Mullvad's content-blocking DNS"
+    ip daddr 100.64.0.0/10 ct mark set $CT_MARK meta mark set $FWMARK
+    ip6 daddr fd7a:115c:a1e0::/48 ct mark set $CT_MARK meta mark set $FWMARK
+  }
+  chain prerouting {
+    type filter hook prerouting priority mangle + 5; policy accept;
+    iifname "tailscale0" fib daddr type local ct mark set $CT_MARK meta mark set $FWMARK
+  }
+  chain postrouting {
+    type filter hook postrouting priority filter; policy accept;
+    oifname { "lo", "tailscale0" } accept
+    ip daddr 100.64.0.0/10 meta mark $FWMARK drop
+    ip6 daddr fd7a:115c:a1e0::/48 meta mark $FWMARK drop
+  }
+}
+RULES
+}
+
+add_transport_rules() {
+  if [ -e /proc/net/if_inet6 ]; then transport_rule -6 add || return; fi
+  transport_rule -4 add
+}
+
+# If the routing rules fail to load, the firewall table stays: it keeps tailnet traffic off Wi-Fi and Ethernet.
+up() {
+  load_firewall
+  remove_transport_rules
+  add_transport_rules || { remove_transport_rules; return 1; }
+}
+
+down() {
+  remove_transport_rules
+  nft delete table inet mullscale 2>/dev/null || true
+}
+
+install_service() { sed "s#__SHARE__#$SHARE#g" "$SHARE/linux/$1" > "$2"; chmod "$3" "$2"; }
+
+case "${1:-}" in
+  up) up ;;
+  down) down ;;
+  install)
+    if [ "$SRC" != "$SHARE" ]; then
+      rm -rf "$SHARE.new"; mkdir -p "$SHARE.new"
+      cp -R "$SRC/bin" "$SRC/lib" "$SRC/libexec" "$SRC/linux" "$SHARE.new/"
+      chown -R root:root "$SHARE.new"; chmod -R u=rwX,go=rX "$SHARE.new"
+      rm -rf "$SHARE"; mv "$SHARE.new" "$SHARE"
+    fi
+    mkdir -p "$PREFIX/bin"; ln -sf "$SHARE/bin/mullscale" "$PREFIX/bin/mullscale"
+    # Not a service restart: its stop would remove the rules first.
+    up
+    if uses_systemd; then
+      install_service mullscale.service "$UNIT" 644
+      systemctl daemon-reload
+      systemctl enable --quiet --now mullscale.service
+    else
+      install_service mullscale.initd "$INITD" 755
+      rc-update --quiet add mullscale default
+      rc-service --ifstopped mullscale start
+    fi ;;
+  uninstall)
+    if uses_systemd; then
+      systemctl disable --quiet --now mullscale.service || true
+      rm -f "$UNIT"; systemctl daemon-reload
+    else
+      rc-service --ifstarted mullscale stop || true
+      rc-update --quiet del mullscale default || true
+      rm -f "$INITD"
+    fi
+    down
+    rm -f "$PREFIX/bin/mullscale"; rm -rf "$SHARE"
+    echo "✓ mullscale removed (Mullvad and Tailscale settings untouched)" ;;
+  *) echo "usage: linux-root install|uninstall|up|down" >&2; exit 2 ;;
+esac
