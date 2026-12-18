@@ -1,0 +1,12 @@
+{
+ "BackendState": "Running",
+ "HaveNodeKey": true,
+ "Self": { "HostName": "mac", "TailscaleIPs": ["100.64.0.10"], "Online": true },
+ "MagicDNSSuffix": "example.ts.net",
+ "Peer": {
+  "nodekey:1": { "HostName": "aa-desk", "DNSName": "aa-desk.example.ts.net.", "TailscaleIPs": ["100.64.0.21"], "Online": true, "CurAddr": "192.168.1.8:41641", "Relay": "sea" },
+  "nodekey:2": { "HostName": "ab-nas", "DNSName": "ab-nas.example.ts.net.", "TailscaleIPs": ["100.64.0.22"], "Online": true, "CurAddr": "[fe80::1%en0]:41641", "Relay": "sea" },
+  "nodekey:3": { "HostName": "zz-vps", "DNSName": "zz-vps.example.ts.net.", "TailscaleIPs": ["100.64.0.23"], "Online": true, "CurAddr": "203.0.113.5:41641", "Relay": "sea" },
+  "nodekey:4": { "HostName": "mid-phone", "DNSName": "mid-phone.example.ts.net.", "TailscaleIPs": ["100.64.0.24"], "Online": true, "CurAddr": "", "Relay": "sea" }
+ }
+}

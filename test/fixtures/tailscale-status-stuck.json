@@ -1,0 +1,7 @@
+{
+ "BackendState": "NoState",
+ "HaveNodeKey": true,
+ "Self": { "HostName": "mac", "TailscaleIPs": [], "Online": false },
+ "Health": ["You are logged out. The last login error was: fetch control key: Get \"https://controlplane.tailscale.com/key?v=148\": write tcp [2001:db8::5]:54017->[2001:db8::104]:443: write: broken pipe"],
+ "Peer": null
+}

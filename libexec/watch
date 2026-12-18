@@ -49,6 +49,9 @@ probe() {
   info="$(ts_info)"; st="${info%% *}"; peers="${info#"$st"}"
   case "$st" in
     Running) ;;
+    # Has a node key but cannot reach its control server. With Mullvad up that
+    # is the pinned-interface failure; with Mullvad down, lockdown may block it.
+    Stuck) mullvad_connected && return 1; return 3 ;;
     Stopped|NeedsLogin|NeedsMachineAuth) return 2 ;;
     *) return 3 ;;                       # CLI slow/timed out or still starting: not evidence of breakage
   esac
@@ -56,20 +59,26 @@ probe() {
   local tmp; tmp="$(mktemp -d)"
   for ip in $peers; do   # ping peers in parallel
     (
-      out="$(to 15 "$TS" ping -c 1 --timeout 8s "$ip" 2>&1)"
-      case "$out" in
-        *pong*) : > "$tmp/ok" ;;
-        *"no reply"*|*"timed out"*) : > "$tmp/nr.$ip" ;;   # completed and got an explicit failure
-      esac
+      r="$(to 15 "$TS" ping -c 1 --timeout 8s "$ip" 2>&1 | ping_result_from)"
+      [ -n "$r" ] && : > "$tmp/$r.$ip"
     ) &
     pids+=($!)
   done
   wait "${pids[@]}" 2>/dev/null
-  if [ -e "$tmp/ok" ]; then rc=0
-  elif [ "$(/bin/ls "$tmp" | /usr/bin/grep -c '^nr\.')" -eq "$(echo "$peers" | /usr/bin/wc -w)" ]; then rc=1
+  local n nr lan
+  n="$(echo "$peers" | /usr/bin/wc -w)"
+  nr="$(/bin/ls "$tmp" | /usr/bin/grep -c '^noreply\.')"
+  lan="$(/bin/ls "$tmp" | /usr/bin/grep -c '^lan\.')"
+  # A LAN-only answer is not proof of health (Mullvad lets the LAN through even
+  # when Tailscale's transport is stuck), so it only counts toward "broken" when
+  # every other peer explicitly failed.
+  if /bin/ls "$tmp" | /usr/bin/grep -q '^ok\.'; then rc=0
+  elif [ "$nr" -gt 0 ] && [ $((nr + lan)) -eq "$n" ]; then rc=1
   else rc=3; fi
   rm -rf "$tmp"; return $rc
 }
+
+mullvad_connected() { case "$(mullvad_sig)" in connected*) return 0 ;; esac; return 1; }
 
 relaunch() {
   if [ ! -d "$TS_APP" ]; then log "Tailscale looks stuck ($1) but it is not the macOS app; restart tailscaled manually"; return; fi

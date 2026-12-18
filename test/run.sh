@@ -26,6 +26,24 @@ eq "mullvad sig: garbage" "unknown -" "$(echo 'not json' | mullvad_sig_from_json
 
 eq "ts info: online peers, direct first" "Running 100.64.0.20 100.64.0.30" "$(ts_info_from_json < $F/tailscale-status.json)"
 eq "ts info: garbage" "unknown" "$(echo 'nope' | ts_info_from_json)"
+eq "ts info: LAN peers are probed last" "Running 100.64.0.23 100.64.0.24 100.64.0.21" "$(ts_info_from_json < $F/tailscale-status-lan.json)"
+eq "ts info: node key but no control server is Stuck" "Stuck" "$(ts_info_from_json < $F/tailscale-status-stuck.json)"
+eq "ts info: NoState without a node key is not Stuck" "NoState" "$(ts_info_from_json < $F/tailscale-status-starting-fresh.json)"
+eq "ts summary: shows an internet peer, not a LAN one" "100.64.0.10 example.ts.net 100.64.0.23 zz-vps.example.ts.net" "$(ts_summary_from_json < $F/tailscale-status-lan.json)"
+
+for a in 192.168.15.8:41641 10.0.0.2:1 172.16.0.1:1 172.31.255.1:1 169.254.1.1:1 "[fe80::1%en0]:41641" "[FD7A:115C::1]:1" "[fc00::1]:1"; do
+  eq "lan endpoint: $a" 0 "$(is_lan_endpoint "$a"; echo $?)"
+done
+for a in 169.150.198.72:56329 172.32.0.1:1 100.64.0.1:1 "[2804:7f0::b714]:41641" "[2001:db8::1]:41641"; do
+  eq "internet endpoint: $a" 1 "$(is_lan_endpoint "$a"; echo $?)"
+done
+
+eq "ping: pong over the internet" ok "$(echo 'pong from ae (100.68.52.65) via 169.150.198.72:56329 in 14ms' | ping_result_from)"
+eq "ping: pong over DERP" ok "$(printf 'pong from ae (100.68.52.65) via DERP(sao) in 30ms\n' | ping_result_from)"
+eq "ping: pong over the LAN only" lan "$(echo 'pong from m2 (100.68.233.102) via 192.168.15.8:41641 in 9ms' | ping_result_from)"
+eq "ping: pong over a global IPv6 on the same LAN" ok "$(echo 'pong from m2 (100.68.233.102) via [2804:7f0::b714]:41641 in 9ms' | ping_result_from)"
+eq "ping: explicit failure" noreply "$(printf 'ping "100.68.52.65" timed out\n2026/12/18 15:42:00 no reply\n' | ping_result_from)"
+eq "ping: inconclusive output" "" "$(echo 'some CLI error' | ping_result_from)"
 eq "ts summary" "100.64.0.10 example.ts.net 100.64.0.20 alpha.example.ts.net" "$(ts_summary_from_json < $F/tailscale-status.json)"
 eq "BackendState via plutil" "Running" "$(json_get BackendState < $F/tailscale-status.json)"
 
