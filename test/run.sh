@@ -29,6 +29,11 @@ eq "ts info: garbage" "unknown" "$(echo 'nope' | ts_info_from_json)"
 eq "ts info: LAN peers are probed last" "Running 100.64.0.23 100.64.0.24 100.64.0.21" "$(ts_info_from_json < $F/tailscale-status-lan.json)"
 eq "ts info: node key but no control server is Stuck" "Stuck" "$(ts_info_from_json < $F/tailscale-status-stuck.json)"
 eq "ts info: NoState without a node key is not Stuck" "NoState" "$(ts_info_from_json < $F/tailscale-status-starting-fresh.json)"
+eq "ts info: Running but offline with no peers is Stuck (after boot)" "Stuck" "$(ts_info_from_json < $F/tailscale-status-running-no-control.json)"
+eq "ts info: Running and offline with peers is left to the pings" "Running 100.64.0.9" \
+  "$(echo '{"BackendState":"Running","HaveNodeKey":true,"Self":{"Online":false},"Peer":{"k":{"HostName":"x","Online":true,"TailscaleIPs":["100.64.0.9"],"CurAddr":""}}}' | ts_info_from_json)"
+eq "ts info: Running with no peers but online is not Stuck" "Running" \
+  "$(echo '{"BackendState":"Running","HaveNodeKey":true,"Self":{"Online":true},"Peer":null}' | ts_info_from_json)"
 eq "ts summary: shows an internet peer, not a LAN one" "100.64.0.10 example.ts.net 100.64.0.23 zz-vps.example.ts.net" "$(ts_summary_from_json < $F/tailscale-status-lan.json)"
 
 for a in 192.168.15.8:41641 10.0.0.2:1 172.16.0.1:1 172.31.255.1:1 169.254.1.1:1 "[fe80::1%en0]:41641" "[FD7A:115C::1]:1" "[fc00::1]:1"; do

@@ -20,6 +20,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 PERIODIC=60        # health check interval while Mullvad is connected
 SETTLE_UP=5        # wait after Mullvad connects before probing
 SETTLE_DOWN=15     # Tailscale normally heals itself when Mullvad goes away
+SETTLE_START=20    # wait after the watcher starts (login) before the first probe
 CONFIRM=15         # wait before re-probing to confirm a failure
 BASE_COOLDOWN=60   # min seconds between relaunches; doubles after each relaunch that didn't help
 MAX_COOLDOWN=1800
@@ -150,8 +151,11 @@ while :; do
     log "mullvad: ${prev:-start} -> $sig"
     was="$prev"; prev="$sig"
     case "$sig" in connected*) d=$SETTLE_UP ;; *) d=$SETTLE_DOWN ;; esac
-    # the first observation at startup is not a transition
-    [ -n "$was" ] && pending=$(( $(date +%s) + d ))
+    # At login Mullvad is usually connected already (its daemon starts at boot)
+    # while Tailscale starts with the session: the boot race. Check it once,
+    # after giving Tailscale time to come up.
+    [ -z "$was" ] && d=$SETTLE_START
+    pending=$(( $(date +%s) + d ))
   fi
   now=$(date +%s); state="${prev%% *}"
   if [ $pending -gt 0 ] && [ "$now" -ge $pending ]; then
