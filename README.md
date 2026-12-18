@@ -87,7 +87,7 @@ See [SECURITY.md](SECURITY.md) for details.
 | Mullvad disconnect | 2.5 s (it heals itself) |
 | Mullvad connect | 6.5 s (it heals itself) |
 | Mullvad relay switch | 11.5 s (it heals itself) |
-| Tailscale started before Mullvad (boot race) | ~20 s after Mullvad connects (the watcher relaunches Tailscale) |
+| Tailscale started before Mullvad (boot race) | ~20-35 s after Mullvad connects (the watcher relaunches Tailscale) |
 
 ## Linux
 

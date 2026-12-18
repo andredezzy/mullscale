@@ -85,19 +85,59 @@ mullvad_sig_from_json() {
   echo "${s:-unknown} ${i:--}"
 }
 
-# "<BackendState> <up to 3 online peer IPs, direct ones first>" from `tailscale status --json` on stdin
-ts_info_from_json() {
-  js_json '
-const ps = Object.values(j.Peer || {}).filter(p => p.Online && (p.TailscaleIPs || []).length);
-ps.sort((a, b) => (!a.CurAddr) - (!b.CurAddr) || (a.HostName || "").localeCompare(b.HostName || ""));
-return [j.BackendState || "unknown"].concat(ps.slice(0, 3).map(p => p.TailscaleIPs[0])).join(" ");'
+# Addresses Mullvad's "Local network sharing" lets through outside the tunnel:
+# private IPv4, link-local and ULA IPv6. A peer reached at one of these still
+# answers when Tailscale is stuck on the physical interface, so its answer
+# proves nothing about Tailscale's internet transport.
+LAN_ADDR_RE='^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)'
+
+# "ip:port" or "[v6]:port" -> 0 if the host is a LAN address
+is_lan_endpoint() {
+  local h="$1"
+  case "$h" in \[*) h="${h#\[}"; h="${h%%\]*}" ;; *) h="${h%:*}" ;; esac
+  h="$(printf '%s' "$h" | /usr/bin/tr 'A-F' 'a-f')"
+  [[ "$h" =~ $LAN_ADDR_RE ]]
 }
+
+# One result from `tailscale ping` output on stdin:
+#   ok (answered over the internet: DERP or a public address) | lan (answered
+#   only over the LAN) | noreply (explicit failure) | nothing (inconclusive)
+ping_result_from() {
+  local out via; out="$(cat)"
+  case "$out" in
+    *pong*)
+      via="$(printf '%s\n' "$out" | /usr/bin/sed -n 's/^pong from .* via \([^ ]*\) in .*/\1/p' | /usr/bin/tail -1)"
+      if [ -n "$via" ] && is_lan_endpoint "$via"; then echo lan; else echo ok; fi ;;
+    *"no reply"*|*"timed out"*) echo noreply ;;
+  esac
+}
+
+# Online peers, best probes first: direct over the internet, then DERP-relayed,
+# then direct over the LAN (see LAN_ADDR_RE).
+TS_PEERS_JS='
+const lanRe = new RegExp(LAN_RE);
+const host = a => a.startsWith("[") ? a.slice(1, a.indexOf("]")) : a.slice(0, a.lastIndexOf(":"));
+const rank = p => !p.CurAddr ? 1 : lanRe.test(host(p.CurAddr).toLowerCase()) ? 2 : 0;
+const ps = Object.values(j.Peer || {}).filter(p => p.Online && (p.TailscaleIPs || []).length);
+ps.sort((a, b) => rank(a) - rank(b) || (a.HostName || "").localeCompare(b.HostName || ""));'
+
+# "<state> <up to 3 online peer IPs, best probes first>" from `tailscale status --json` on stdin.
+# <state> is the BackendState, or "Stuck" when Tailscale has a node key but sits
+# in NoState/Starting: it cannot reach its control server, which is what happens
+# when it started before Mullvad and is pinned to the firewalled interface.
+ts_info_from_json() {
+  js_json "const LAN_RE = $(js_str "$LAN_ADDR_RE");$TS_PEERS_JS"'
+let st = j.BackendState || "unknown";
+if ((st === "NoState" || st === "Starting") && j.HaveNodeKey) st = "Stuck";
+return [st].concat(ps.slice(0, 3).map(p => p.TailscaleIPs[0])).join(" ");'
+}
+
+# A bash string as a JavaScript string literal (backslashes and quotes escaped)
+js_str() { local s="${1//\\/\\\\}"; printf '"%s"' "${s//\"/\\\"}"; }
 
 # "<self-ip> <magicdns-suffix|-> <peer-ip|-> <peer-dnsname|->" for status display
 ts_summary_from_json() {
-  js_json '
-const ps = Object.values(j.Peer || {}).filter(p => p.Online && (p.TailscaleIPs || []).length);
-ps.sort((a, b) => (!a.CurAddr) - (!b.CurAddr) || (a.HostName || "").localeCompare(b.HostName || ""));
+  js_json "const LAN_RE = $(js_str "$LAN_ADDR_RE");$TS_PEERS_JS"'
 const p = ps[0] || {};
 return [((j.Self || {}).TailscaleIPs || ["-"])[0], j.MagicDNSSuffix || "-",
         (p.TailscaleIPs || ["-"])[0], (p.DNSName || "-").replace(/\.$/, "")].join(" ");'
