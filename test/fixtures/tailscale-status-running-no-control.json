@@ -1,0 +1,7 @@
+{
+ "BackendState": "Running",
+ "HaveNodeKey": true,
+ "Self": { "HostName": "mac", "TailscaleIPs": ["100.64.0.10"], "Online": false },
+ "Health": ["You are logged out. The last login error was: fetch control key: write: broken pipe"],
+ "Peer": null
+}

@@ -122,13 +122,16 @@ const ps = Object.values(j.Peer || {}).filter(p => p.Online && (p.TailscaleIPs |
 ps.sort((a, b) => rank(a) - rank(b) || (a.HostName || "").localeCompare(b.HostName || ""));'
 
 # "<state> <up to 3 online peer IPs, best probes first>" from `tailscale status --json` on stdin.
-# <state> is the BackendState, or "Stuck" when Tailscale has a node key but sits
-# in NoState/Starting: it cannot reach its control server, which is what happens
-# when it started before Mullvad and is pinned to the firewalled interface.
+# <state> is the BackendState, or "Stuck" when Tailscale has a node key but has
+# never reached its control server: it sits in NoState/Starting, or reports
+# Running while offline with no peers at all. That is what happens when it
+# started before Mullvad and is pinned to the firewalled interface.
 ts_info_from_json() {
   js_json "const LAN_RE = $(js_str "$LAN_ADDR_RE");$TS_PEERS_JS"'
 let st = j.BackendState || "unknown";
-if ((st === "NoState" || st === "Starting") && j.HaveNodeKey) st = "Stuck";
+const noControl = st === "NoState" || st === "Starting" ||
+  (st === "Running" && !(j.Self || {}).Online && !Object.keys(j.Peer || {}).length);
+if (j.HaveNodeKey && noControl) st = "Stuck";
 return [st].concat(ps.slice(0, 3).map(p => p.TailscaleIPs[0])).join(" ");'
 }
 
