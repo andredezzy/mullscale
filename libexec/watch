@@ -22,6 +22,8 @@ SETTLE_UP=5        # wait after Mullvad connects before probing
 SETTLE_DOWN=15     # Tailscale normally heals itself when Mullvad goes away
 SETTLE_START=20    # wait after the watcher starts (login) before the first probe
 CONFIRM=15         # wait before re-probing to confirm a failure
+FAST_WINDOW=60     # after the watcher starts or Mullvad connects, look for a stuck Tailscale every loop
+STUCK_FOR=10       # relaunch once Tailscale has been stuck (see ts_info_from_json) this long
 BASE_COOLDOWN=60   # min seconds between relaunches; doubles after each relaunch that didn't help
 MAX_COOLDOWN=1800
 MAX_PER_HOUR=3     # hard cap on relaunches per hour
@@ -48,6 +50,7 @@ probe() {
   overloaded && return 3
   local info st peers ip pids=() rc
   info="$(ts_info)"; st="${info%% *}"; peers="${info#"$st"}"
+  probe_stuck=0; [ "$st" = Stuck ] && probe_stuck=1
   case "$st" in
     Running) ;;
     # Has a node key but cannot reach its control server. With Mullvad up that
@@ -110,6 +113,9 @@ check() {  # $1 reason, $2 transition|periodic
     0) strikes=0; cooldown=$BASE_COOLDOWN; return ;;
     2|3) return ;;                       # never act without positive evidence
   esac
+  # Inside the fast window the main loop owns the Stuck case; waiting CONFIRM
+  # here would block it.
+  [ "$probe_stuck" = 1 ] && [ "$(date +%s)" -lt "$fast_until" ] && return
   strikes=$((strikes + 1))
   # transitions need 2 failed probes; periodic checks need 3 in a row (~2 min)
   if [ "$2" = transition ]; then
@@ -118,6 +124,11 @@ check() {  # $1 reason, $2 transition|periodic
   elif [ $strikes -lt 3 ]; then
     return
   fi
+  guarded_relaunch "$1"
+}
+
+# Relaunch unless the cooldown or the hourly cap says to hold off.
+guarded_relaunch() {  # $1 reason
   local since=$(( $(date +%s) - last_relaunch ))
   if [ $since -lt "$cooldown" ]; then return; fi
   if [ "$(recent_relaunches)" -ge $MAX_PER_HOUR ]; then
@@ -135,14 +146,22 @@ check() {  # $1 reason, $2 transition|periodic
   fi
 }
 
-last_relaunch=0; strikes=0; cooldown=$BASE_COOLDOWN; relaunch_times=""; capped_logged=0
+last_relaunch=0; strikes=0; cooldown=$BASE_COOLDOWN; relaunch_times=""; capped_logged=0; probe_stuck=0; fast_until=0
 case "${1:-}" in
   --probe) probe; r=$?; echo "probe=$r (0 ok, 1 broken, 2 off/quit, 3 indeterminate)"; exit $r ;;
   --relaunch) relaunch "manual"; exit 0 ;;
 esac
 
+# Stuck is specific (a node key but never reached the control server), so in
+# the windows where it happens, right after login and after Mullvad connects,
+# it is checked every loop instead of waiting for SETTLE_* and CONFIRM.
+ts_stuck() {
+  [ -n "$TS" ] && app_running && ! overloaded || return 1
+  local i; i="$(ts_info)"; [ "${i%% *}" = Stuck ]
+}
+
 log "watch $MULLSCALE_VERSION starting (pid $$) ts=${TS:-none} mullvad=${MV:-none}"
-prev=""; last_check=$(date +%s); pending=0
+prev=""; last_check=$(date +%s); pending=0; fast_until=0; stuck_since=0
 while :; do
   sig="$(mullvad_sig)"
   state="${sig%% *}"
@@ -156,8 +175,22 @@ while :; do
     # after giving Tailscale time to come up.
     [ -z "$was" ] && d=$SETTLE_START
     pending=$(( $(date +%s) + d ))
+    case "$sig" in connected*) fast_until=$(( $(date +%s) + FAST_WINDOW )); stuck_since=0 ;; esac
   fi
   now=$(date +%s); state="${prev%% *}"
+  if [ "$state" = connected ] && [ "$now" -lt $fast_until ]; then
+    if ts_stuck; then
+      [ "$stuck_since" -eq 0 ] && stuck_since=$now
+      if [ $((now - stuck_since)) -ge $STUCK_FOR ]; then
+        fast_until=0; stuck_since=0
+        guarded_relaunch "stuck without its control server for ${STUCK_FOR}s"
+        last_check=$(date +%s)
+      fi
+    else
+      stuck_since=0
+    fi
+  fi
+  now=$(date +%s)
   if [ $pending -gt 0 ] && [ "$now" -ge $pending ]; then
     pending=0
     case "$state" in connected|disconnected) check "mullvad now $prev" transition; last_check=$(date +%s) ;; esac
